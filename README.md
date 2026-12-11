@@ -63,9 +63,9 @@ L'installateur (`build/windows/installer.nsi`, par utilisateur, sans droits admi
 4. sinon, restaure la version Electron (dossier, inscription, raccourcis, démarrage
    automatique) et la relance.
 
-Les données ne changent pas de place. La sauvegarde Electron est conservée : une version
-ultérieure la supprimera, une fois la version Go confirmée sur les postes. L'application ne
-supprime que les caches laissés par Electron, 5 minutes après un démarrage réussi.
+Les données ne changent pas de place. Depuis la 2.0.1, 5 minutes après un démarrage réussi,
+l'application supprime la sauvegarde Electron, le cache d'`electron-updater` et les caches
+Chromium (`internal/migrate`). La copie des données dans `backup-electron` est conservée.
 
 ## Tester sans toucher aux vraies données
 
@@ -116,9 +116,3 @@ PAUSE_SYNC_FIXTURE=/chemin/copie/pause_sync_data.json go test ./internal/syncer/
   télécharge l'asset `.exe`, le lance puis se ferme (`latest.yml` ne sert plus qu'aux postes
   encore en 1.x).
 - **Logs** : `%APPDATA%\Pause\pause.log` (≈ 2 Mo, puis `pause.log.old`).
-
-## Reste à faire
-
-- Supprimer `Pause-electron-backup` dans une version ultérieure, une fois la migration confirmée.
-- Vérifier à la main : les clics sur l'icône de notification, la fermeture vers la zone de
-  notification, la boîte « Enregistrer sous » des exports et le choix du dossier de synchronisation.

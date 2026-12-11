@@ -7,8 +7,8 @@
 ;      démarrage automatique (sauvegardés pour pouvoir les restaurer) ;
 ;   3. installe Pause.exe, le lance et attend qu'il signale que l'interface fonctionne
 ;      (%APPDATA%\Pause\go-ready) ; sinon restaure la version Electron ;
-;   4. la sauvegarde est conservée : elle sera supprimée par une version ultérieure, une fois
-;      la version Go confirmée.
+;   4. après 5 minutes de fonctionnement, l'application supprime la sauvegarde
+;      (internal/migrate) ; les données et leur copie backup-electron sont conservées.
 ;
 ; makensis -DVERSION=2.0.0 -DVERSION4=2.0.0.0 -DEXE=… -DICON=… -DWEBVIEW2=… -DOUTFILE=… installer.nsi
 ; Tous les emplacements (dossiers, registre, nom de l'exécutable) peuvent être remplacés par -D
