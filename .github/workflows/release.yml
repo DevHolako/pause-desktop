@@ -6,11 +6,15 @@ on:
       - 'v*.*.*'
   workflow_dispatch:
     inputs:
+      version:
+        description: 'Version (ex. 2.0.1) : crée la release v<version>'
+        required: true
+        type: string
       draft:
         description: 'Create draft release'
         required: false
         type: boolean
-        default: false
+        default: true
       prerelease:
         description: 'Mark as pre-release'
         required: false
@@ -23,7 +27,7 @@ permissions:
 jobs:
   build-and-release:
     name: Build & Publish Release
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
@@ -31,41 +35,40 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - name: Setup Go
+        uses: actions/setup-go@v5
         with:
-          node-version: 22
-          cache: 'npm'
+          go-version-file: go.mod
 
-      - name: Install dependencies
-        run: npm ci
+      - name: Install NSIS
+        run: sudo apt-get update && sudo apt-get install -y nsis
 
-      - name: TypeScript type checking (TS7)
-        run: npm run typecheck
+      - name: Resolve version
+        id: version
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then V="${{ inputs.version }}"; else V="${GITHUB_REF_NAME}"; fi
+          V="${V#v}"
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "tag=v$V" >> "$GITHUB_OUTPUT"
 
-      - name: Compile TypeScript
-        run: npm run build
-
-      - name: Build Windows Installer (NSIS)
-        run: npm run dist
+      - name: Test, build Pause.exe and the installer
+        run: scripts/package.sh "${{ steps.version.outputs.version }}"
 
       - name: Generate Changelog from Commits (FR)
-        id: changelog
         run: node scripts/generate-changelog.js
 
       - name: Publish to GitHub Releases
         uses: softprops/action-gh-release@v2
-        if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
         with:
-          name: ${{ github.ref_name }}
-          draft: ${{ github.event.inputs.draft == 'true' }}
-          prerelease: ${{ github.event.inputs.prerelease == 'true' }}
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: ${{ steps.version.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          draft: ${{ github.event_name == 'workflow_dispatch' && inputs.draft }}
+          prerelease: ${{ github.event_name == 'workflow_dispatch' && inputs.prerelease }}
           body_path: CHANGELOG_RELEASE.md
           generate_release_notes: false
           files: |
             release/*.exe
-            release/*.blockmap
             release/latest.yml
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-

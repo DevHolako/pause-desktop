@@ -1,137 +1,124 @@
-# Pause — application Windows
+# Pause — version Go (Wails v3)
 
-Version bureau (Electron + TypeScript 7) de « Pause ». Suivi de la journée de travail, capital pause, horaires de prière Aladhan, historique SQLite local et **mises à jour automatiques via GitHub Releases**.
+Réécriture en Go de [pause-desktop](https://github.com/DevHolako/pause-desktop) (Electron 1.0.12).
+Même interface, mêmes fonctions, mêmes données ; un exécutable d'environ 19 Mo au lieu d'une
+installation Electron d'environ 150 Mo. L'affichage passe par WebView2, déjà présent sur Windows 10/11.
 
-## Pourquoi une application plutôt qu'une extension
+## Architecture
 
-Une extension de navigateur ne voit que les onglets et fenêtres Chrome. L'application, elle, agit au niveau du système :
+| Dossier | Rôle | Équivalent Electron |
+|---|---|---|
+| `frontend/renderer`, `frontend/shared` | Interface, **copiée sans modification** | `src/renderer`, `src/shared` |
+| `frontend/bridge.js` | Pont JS → Go, injecté en premier script de chaque page | `src/main/preload.ts` |
+| `internal/app` | Fenêtres, zone de notification, écrans de pause, rappel, IPC | `src/main/main.ts` |
+| `internal/core` | Heure du Maroc, horaires salat, règles de la journée | `src/shared/*.js` (partie utilisée par le processus principal) |
+| `internal/store` | `state.json` (chrome.storage.local) | `store.ts` |
+| `internal/history` | `history.sqlite`, même schéma (SQLite pur Go, sans CGO) | `history.ts` |
+| `internal/syncer` | Synchronisation par dossier, même format `pause_sync_data.json` | `sync.ts` |
+| `internal/export` | Export XLSX / CSV | `exporter.ts` |
+| `internal/updater` | Mises à jour via GitHub Releases | `updater.ts` |
+| `internal/autostart` | Démarrage avec Windows (`HKCU\…\Run`, `--autostart`) | `setLoginItemSettings` |
 
-- l'**écran de pause** s'affiche en plein écran sur **chaque moniteur**, par‑dessus toutes les applications ;
-- **Auto-Updater intégré** : vérification périodique et au démarrage des nouvelles versions publiées sur GitHub Releases, avec dialogue de changelog en markdown, suivi de téléchargement en direct et redémarrage automatique.
+Le pont garde les API attendues par les pages (`chrome.storage`, `chrome.runtime.sendMessage`,
+`chrome.tabs.create`, `psHistory`, `psSystem`, `psUpdater`, `psSync`). Il gère aussi
+`window.close()` et enregistre les téléchargements `<a download>` via une boîte de dialogue native.
+Les erreurs JavaScript sont écrites dans `pause.log`.
 
----
+## Compiler
 
-## Commandes de développement
-
-Le projet est entièrement typé sous **TypeScript 7** avec vérification stricte des types.
-
-```bash
-# Installer les dépendances
-npm install
-
-# Vérification stricte des types (TypeScript 7)
-npm run typecheck
-
-# Compilation TypeScript (vers dist/)
-npm run build
-
-# Lancer l'application en développement
-npm start
-
-# Construire l'installateur Windows NSIS (.exe)
-npm run dist
-```
-
-Les installateurs et fichiers d'auto-mise à jour (`.exe`, `.blockmap`, `latest.yml`) sont générés dans le dossier `release/`.
-
----
-
-## Système d'Auto-Update (GitHub Releases)
-
-L'application intègre un module d'auto-mise à jour intelligent :
-- **Au démarrage** : vérification silencieuse et non-bloquante différée de 6 secondes.
-- **Périodique** : vérification en tâche de fond toutes les 45 minutes.
-- **Manuelle** : déclenchement direct depuis la page Réglages ou le menu de la zone de notification (Systray).
-- **Interface utilisateur** :
-  - Modal avec numéro de version, date de publication et notes de version Markdown.
-  - Boutons « Télécharger et mettre à jour » et « Plus tard ».
-  - Barre de progression avec débit de téléchargement (Mo/s) et volume transféré.
-  - Notification « Redémarrer et installer ».
-  - Gestion des états hors-ligne, limitation de débit GitHub API et erreurs réseau.
-
----
-
-## Liaison GitHub & Déploiement CI/CD
-
-### 1. Lier le dépôt local à votre GitHub
-
-Pour lier ce dépôt local au dépôt GitHub [DevHolako/pause-desktop](https://github.com/DevHolako/pause-desktop) :
+Depuis WSL/Linux (compilation croisée, sans CGO) :
 
 ```bash
-# Ajouter le remote GitHub
-git remote add origin https://github.com/DevHolako/pause-desktop.git
-
-# Définir la branche principale
-git branch -M main
-
-# Pousser le code vers GitHub
-git push -u origin main
+scripts/build.sh 2.0.0      # tests + icône/manifeste + build/bin/Pause.exe
 ```
 
-### 2. Publier une nouvelle version automatiquement
+La version doit être supérieure à 1.0.12 pour que la vérification des mises à jour fonctionne.
 
-Le workflow GitHub Actions [`.github/workflows/release.yml`](file:///d:/desktop/.github/workflows/release.yml) compile le projet sur Windows et publie la release automatiquement dès qu'un tag de version est poussé :
+## Publier une version
 
 ```bash
-# 1. Incrémentez la version dans package.json (ex: 1.0.1)
-npm version 1.0.1 --no-git-tag-version
-
-# 2. Commitez le changement
-git commit -am "chore(release): bump version to 1.0.1"
-
-# 3. Créez le tag Git correspondant
-git tag v1.0.1
-
-# 4. Poussez la branche et le tag sur GitHub
-git push origin main
-git push origin v1.0.1
+scripts/package.sh 2.0.1        # build + release/Pause-Setup-2.0.1.exe + release/latest.yml (makensis requis)
+scripts/test-installer.sh       # sous WSL : teste l'installateur sur une fausse installation
 ```
 
-GitHub Actions prend ensuite le relais :
-1. Vérification stricte des types TypeScript 7 (`npm run typecheck`).
-2. Compilation de l'application (`npm run build`).
-3. Génération de l'installateur Windows NSIS (`release/Pause & Salat Setup 1.0.1.exe`), du blockmap delta et du descripteur `latest.yml`.
-4. Création de la **GitHub Release** avec changelog automatique et téléversement des binaires.
-5. Vos utilisateurs déjà installés recevront automatiquement la notification de mise à jour !
+Le workflow `.github/workflows/release.yml` fait la même chose sur GitHub Actions :
 
----
+- pousser un tag `v2.0.1` publie la release directement (elle devient « Latest ») ;
+- le lancer à la main (« Run workflow », version `2.0.1`) crée un **brouillon** par défaut, à
+  vérifier puis publier depuis la page des releases.
 
-## Où sont stockées les données
+Chaque release contient l'installateur et `latest.yml`, que lisent les versions Electron 1.x
+pour proposer la mise à jour. Garder un seul `.exe` par release : la version Go prend le premier.
 
-Dans `%APPDATA%\Pause\` :
+## Migration depuis la version Electron
 
-| Fichier          | Contenu                                                        |
-|------------------|----------------------------------------------------------------|
-| `state.json`     | journée en cours, réglages, horaires du jour, date de vérif màj |
-| `history.sqlite` | historique des journées (base SQLite sql.js)                   |
+L'installateur (`build/windows/installer.nsi`, par utilisateur, sans droits administrateur) :
 
----
+1. ferme Pause et copie `state.json` et `history.sqlite` dans `%APPDATA%\Pause\backup-electron` ;
+2. déplace l'application Electron dans `%LOCALAPPDATA%\Programs\Pause-electron-backup`
+   (rien n'est supprimé) et retire son inscription, ses raccourcis et son démarrage
+   automatique, sauvegardés dans `_migration` ;
+3. installe `%LOCALAPPDATA%\Programs\Pause\Pause.exe`, le lance et attend jusqu'à 90 s que
+   l'interface signale qu'elle fonctionne (`%APPDATA%\Pause\go-ready`) ;
+4. sinon, restaure la version Electron (dossier, inscription, raccourcis, démarrage
+   automatique) et la relance.
 
-## Architecture du projet
+Les données ne changent pas de place. La sauvegarde Electron est conservée : une version
+ultérieure la supprimera, une fois la version Go confirmée sur les postes. L'application ne
+supprime que les caches laissés par Electron, 5 minutes après un démarrage réussi.
 
+## Tester sans toucher aux vraies données
+
+`PAUSE_DATA_DIR` fait travailler l'application sur une copie. Dans ce mode, le registre n'est
+pas modifié et l'instance est séparée de l'application installée :
+
+```bash
+# depuis WSL : /p convertit le chemin pour Windows
+WSLENV=PAUSE_DATA_DIR/p:PAUSE_SMOKE PAUSE_DATA_DIR=/mnt/c/…/copie PAUSE_SMOKE=1 ./Pause.exe
 ```
-.
-├── .github/workflows/
-│   └── release.yml        # CI/CD GitHub Actions de build et publication de releases
-├── build/                 # Icônes de l'application (.ico, .png)
-├── src/
-│   ├── main/              # Processus principal (Node / Electron en TypeScript 7)
-│   │   ├── main.ts        # Point d'entrée Electron, fenêtres, systray, IPC
-│   │   ├── updater.ts     # Moteur Auto-Updater GitHub Releases (téléchargement, progression, semver)
-│   │   ├── store.ts       # Stockage clé/valeur persistant atomique
-│   │   ├── history.ts     # Base SQLite (sql.js) pour l'historique des journées
-│   │   ├── exporter.ts    # Génération des exports Excel (.xlsx) et CSV (.csv)
-│   │   ├── preload.ts     # Pont IPC exposant chrome, psHistory, psSystem, psUpdater
-│   │   ├── shared.ts      # Injection des règles partagées dans l'environnement global
-│   │   └── types.ts       # Définitions d'interfaces et types TypeScript
-│   ├── shared/            # Règles de calcul partagées (salat-core, day-core, salat-card)
-│   └── renderer/          # Interfaces web Chromium (popup, réglages, alerte, pause, historique)
-│       ├── updater-ui.js  # Contrôleur UI de l'auto-updater (dialogue modal, bannière, markdown)
-│       ├── updater.css    # Styles du modal de mise à jour et barre de progression
-│       └── ...
-├── dist/                  # Code JavaScript compilé par tsc (exclu de Git)
-├── release/               # Installateurs .exe générés par electron-builder (exclu de Git)
-├── package.json           # Scripts, configuration electron-builder et publication
-├── tsconfig.json          # Configuration TypeScript 7 (strict, NodeNext, ES2022)
-└── .gitignore             # Règles d'exclusion Git pour production
+
+Avec `PAUSE_SMOKE=1`, l'application ouvre toutes les pages, appelle chaque API du pont depuis une
+vraie page (lecture, écriture, pause, historique, export), journalise les résultats (`SMOKE …`
+dans `pause.log`) puis se ferme. Avec `PAUSE_SMOKE=fullscreen` et des données en pause, elle
+vérifie la position des écrans de pause sur chaque moniteur, termine la pause puis se ferme.
+Ces deux modes ne fonctionnent qu'avec `PAUSE_DATA_DIR`.
+
+`go test ./internal/core/...` (et les autres paquets sauf `internal/app`) tourne sous Linux.
+`internal/core/testdata/golden.json` contient environ 2 500 cas calculés par les fichiers
+JavaScript de la version 1.0.12. Pour les régénérer après un changement des règles :
+`node tools/golden/regen.js <pause-desktop>/src/shared internal/core/testdata/golden.json internal/core/testdata/golden.json`.
+
+Tests facultatifs sur de vraies données (copies) :
+
+```bash
+PAUSE_HISTORY_FIXTURE=/chemin/copie/history.sqlite go test ./internal/history/
+PAUSE_SYNC_FIXTURE=/chemin/copie/pause_sync_data.json go test ./internal/syncer/
 ```
+
+## Compatibilité avec la version Electron
+
+- **Données** : `%APPDATA%\Pause\state.json` et `history.sqlite`, lus et écrits dans le même format.
+  Les clés inconnues sont conservées, et `null` reste distinct d'une clé absente.
+- **Profil WebView2** : `%LOCALAPPDATA%\Pause\WebView2`, séparé du profil Chromium d'Electron.
+- **Synchronisation** : même fichier et même fusion. Un poste Electron et un poste Go peuvent
+  partager le même dossier.
+- **Démarrage automatique** : entrée `Pause` (avec `--autostart`). L'entrée Electron
+  `electron.app.Pause` n'est reprise automatiquement que lorsque l'exécutable Electron n'existe
+  plus (version désinstallée). Activer ou désactiver l'option dans Réglages la remplace aussi.
+
+## Différences volontaires
+
+- **Synchronisation** : dans la version Electron, chaque mise à jour du statut de synchronisation
+  relançait le planificateur, ce qui déclenchait une nouvelle synchronisation toutes les
+  ~8 secondes tant que la synchro automatique était active. Ici, le planificateur n'est relancé
+  que si un réglage de planification change.
+- **Mises à jour** : plus d'`electron-updater`. L'application lit la dernière release GitHub,
+  télécharge l'asset `.exe`, le lance puis se ferme (`latest.yml` ne sert plus qu'aux postes
+  encore en 1.x).
+- **Logs** : `%APPDATA%\Pause\pause.log` (≈ 2 Mo, puis `pause.log.old`).
+
+## Reste à faire
+
+- Supprimer `Pause-electron-backup` dans une version ultérieure, une fois la migration confirmée.
+- Vérifier à la main : les clics sur l'icône de notification, la fermeture vers la zone de
+  notification, la boîte « Enregistrer sous » des exports et le choix du dossier de synchronisation.
