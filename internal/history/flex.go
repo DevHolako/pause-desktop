@@ -53,12 +53,13 @@ func (d *Day) UnmarshalJSON(b []byte) error {
 		TotalPauseMins Int               `json:"totalPauseMins"`
 		Departure      *string           `json:"departure"`
 		Pauses         []json.RawMessage `json:"pauses"`
+		UpdatedAt      Int               `json:"updatedAt"`
 	}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return err
 	}
 	*d = Day{Date: raw.Date, ClockIn: raw.ClockIn, Ramadan: truthy(raw.Ramadan),
-		TotalPauseMins: raw.TotalPauseMins, Departure: raw.Departure, Pauses: []*Pause{}}
+		TotalPauseMins: raw.TotalPauseMins, Departure: raw.Departure, Pauses: []*Pause{}, UpdatedAt: raw.UpdatedAt}
 	for _, r := range raw.Pauses {
 		var p *Pause
 		if json.Unmarshal(r, &p) == nil && p != nil {

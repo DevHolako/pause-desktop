@@ -23,6 +23,8 @@ const weekFmt = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'long'
 
 let range = '30';
 let isFirstRender = true;
+let editingDate = null;     // journée dont les pauses sont en cours de modification
+let reopenDate = null;      // journée à garder ouverte après un rechargement
 
 // ---------- Dates ----------
 
@@ -108,6 +110,7 @@ function pauseCountLabel(n) {
 function renderDay(day, index, todayKey) {
     const details = el('details', 'day');
     if (day.date === todayKey) details.classList.add('is-today');
+    if (day.date === reopenDate) details.open = true;
 
     const summary = el('summary', 'day-summary');
 
@@ -151,11 +154,119 @@ function renderDayDetail(day) {
         detail.appendChild(list);
     }
 
+    const actions = el('div', 'day-actions');
+    const edit = el('button', 'btn-edit', day.pauses.length ? 'Modifier les pauses' : 'Ajouter des pauses');
+    edit.type = 'button';
+    edit.addEventListener('click', () => openPauseEditor(day, detail));
     const del = el('button', 'btn-delete', 'Supprimer cette journée');
     del.type = 'button';
     del.addEventListener('click', () => deleteDay(day.date));
-    detail.appendChild(del);
+    actions.append(edit, del);
+    detail.appendChild(actions);
     return detail;
+}
+
+// ---------- Modification des pauses ----------
+
+function addMins(hm, mins) {
+    const m = timeToMins(hm);
+    return Number.isFinite(m) ? minsToHM(Math.min(m + mins, 23 * 60 + 59)) : '';
+}
+
+function openPauseEditor(day, detail) {
+    editingDate = day.date;
+    let rows = day.pauses.map((p) => ({ start: p.start, end: p.end }));
+
+    const editor = el('div', 'pause-editor');
+    const list = el('div', 'pe-rows');
+    const error = el('p', 'pe-error');
+    error.setAttribute('role', 'alert');
+    error.hidden = true;
+
+    function showError(message) {
+        error.textContent = message || '';
+        error.hidden = !message;
+    }
+
+    function renderRows() {
+        list.replaceChildren();
+        if (rows.length === 0) list.appendChild(el('p', 'no-pause', 'Aucune pause. Ajoutez-en une ou enregistrez pour tout supprimer.'));
+        rows.forEach((p, i) => {
+            const row = el('div', 'pe-row');
+            const start = el('input', 'pe-time');
+            start.type = 'time';
+            start.value = p.start;
+            start.setAttribute('aria-label', `Début de la pause ${i + 1}`);
+            const end = el('input', 'pe-time');
+            end.type = 'time';
+            end.value = p.end;
+            end.setAttribute('aria-label', `Fin de la pause ${i + 1}`);
+            const len = el('span', 'p-len');
+            const updateLen = () => {
+                const mins = timeToMins(end.value) - timeToMins(start.value);
+                len.textContent = Number.isFinite(mins) && mins > 0 ? formatDuration(mins) : '—';
+            };
+            start.addEventListener('input', () => { rows[i].start = start.value; updateLen(); showError(''); });
+            end.addEventListener('input', () => { rows[i].end = end.value; updateLen(); showError(''); });
+            updateLen();
+            const remove = el('button', 'pe-remove', '×');
+            remove.type = 'button';
+            remove.title = 'Supprimer cette pause';
+            remove.setAttribute('aria-label', `Supprimer la pause ${i + 1}`);
+            remove.addEventListener('click', () => { rows.splice(i, 1); renderRows(); showError(''); });
+            row.append(el('span', 'p-num', `P${i + 1}`), start, el('span', 'arrow', '→'), end, len, remove);
+            list.appendChild(row);
+        });
+    }
+
+    const add = el('button', 'btn-edit', '+ Ajouter une pause');
+    add.type = 'button';
+    add.addEventListener('click', () => {
+        const last = rows[rows.length - 1];
+        const start = last && last.end ? last.end : '12:00';
+        rows.push({ start, end: addMins(start, 15) });
+        renderRows();
+        list.querySelectorAll('.pe-row:last-child .pe-time')[0]?.focus();
+    });
+
+    const cancel = el('button', 'btn-ghost-dark', 'Annuler');
+    cancel.type = 'button';
+    cancel.addEventListener('click', () => closePauseEditor(day.date));
+
+    const save = el('button', 'btn-save', 'Enregistrer');
+    save.type = 'button';
+    save.addEventListener('click', async () => {
+        if (rows.some((p) => !p.start || !p.end)) {
+            showError('Renseignez le début et la fin de chaque pause.');
+            return;
+        }
+        save.disabled = true;
+        const res = await chrome.runtime.sendMessage({ type: 'history:setPauses', date: day.date, pauses: rows })
+            .catch((err) => ({ ok: false, error: String(err.message || err) }));
+        save.disabled = false;
+        if (!res || !res.ok) {
+            showError(res && res.error ? res.error : 'Enregistrement impossible. Réessayez.');
+            return;
+        }
+        closePauseEditor(day.date);
+    });
+
+    const bar = el('div', 'pe-actions');
+    bar.append(add, el('span', 'pe-spacer'), cancel, save);
+    editor.append(list, error, bar);
+    renderRows();
+    detail.replaceChildren(editor);
+}
+
+function closePauseEditor(date) {
+    editingDate = null;
+    reopenDate = date;
+    load();
+}
+
+function onHistoryChanged() {
+    if (editingDate) return; // rechargé à la fermeture de l'éditeur
+    load();
 }
 
 function renderWeeks(days) {
@@ -225,6 +336,7 @@ function showStatus(message, isError = false, canRetry = false) {
 // ---------- Données ----------
 
 async function load() {
+    editingDate = null;
     try {
         const days = await HistoryDb.listDays({ fromDate: rangeStartKey() });
         renderSummary(days);
@@ -381,7 +493,7 @@ if (window.psSync && historySyncBtn) {
 }
 
 // Rafraîchit quand le popup enregistre la journée
-HistoryDb.onChange(load);
+HistoryDb.onChange(onHistoryChanged);
 
 renderAxis();
 let savedRange = '30';

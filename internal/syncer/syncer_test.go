@@ -115,3 +115,72 @@ func TestReadElectronPayload(t *testing.T) {
 }
 
 func mustJSON(v any) json.RawMessage { b, _ := json.Marshal(v); return b }
+
+// Une pause supprimée sur une machine ne doit pas revenir depuis la copie de l'autre.
+func TestEditedDayWinsOverFullerOlderCopy(t *testing.T) {
+	shared := filepath.Join(t.TempDir(), "pause")
+	a, _, hA := newManager(t, t.TempDir())
+	b, _, hB := newManager(t, t.TempDir())
+	for _, m := range []*Manager{a, b} {
+		m.SaveConfig(map[string]json.RawMessage{"folderPath": mustJSON(shared), "enabled": json.RawMessage("true")})
+	}
+	two := []*history.Pause{{Start: "10:00", End: "10:15"}, {Start: "13:00", End: "13:30"}}
+	hA.SaveDay(&history.Day{Date: "2026-12-01", ClockIn: "08:00", Departure: strp("17:15"), Pauses: two, UpdatedAt: 1000})
+	if r := a.Sync(); !r.OK {
+		t.Fatal(r.Error)
+	}
+	if r := b.Sync(); !r.OK {
+		t.Fatal(r.Error)
+	}
+	// B supprime une pause (modification plus récente)
+	hB.SaveDay(&history.Day{Date: "2026-12-01", ClockIn: "08:00", Departure: strp("17:00"), Pauses: two[:1], UpdatedAt: 2000})
+	if r := b.Sync(); !r.OK {
+		t.Fatal(r.Error)
+	}
+	if r := a.Sync(); !r.OK {
+		t.Fatal(r.Error)
+	}
+	for name, h := range map[string]*history.History{"A": hA, "B": hB} {
+		days, _ := h.ListDays("")
+		if len(days) != 1 || len(days[0].Pauses) != 1 || days[0].UpdatedAt != 2000 {
+			t.Fatalf("%s : la suppression doit gagner : %s", name, mustJSON(days))
+		}
+	}
+}
+
+// Fichier d'une ancienne version (sans date par journée) : la date d'écriture du fichier sert
+// de référence. Une modification locale postérieure gagne, une antérieure perd.
+func TestOldClientFileUsesPayloadTime(t *testing.T) {
+	for _, tc := range []struct {
+		fileTime int64
+		want     int
+	}{{1500, 1}, {3000, 2}} {
+		shared := filepath.Join(t.TempDir(), "pause")
+		a, _, hA := newManager(t, t.TempDir())
+		a.SaveConfig(map[string]json.RawMessage{"folderPath": mustJSON(shared), "enabled": json.RawMessage("true")})
+		two := []*history.Pause{{Start: "10:00", End: "10:15"}, {Start: "13:00", End: "13:30"}}
+		hA.SaveDay(&history.Day{Date: "2026-12-01", ClockIn: "08:00", Departure: strp("17:15"), Pauses: two, UpdatedAt: 1000})
+		if r := a.Sync(); !r.OK {
+			t.Fatal(r.Error)
+		}
+		file := filepath.Join(shared, SyncFileName)
+		var p map[string]any
+		b, _ := os.ReadFile(file)
+		json.Unmarshal(b, &p)
+		for _, d := range p["history"].([]any) {
+			delete(d.(map[string]any), "updatedAt")
+		}
+		p["updatedAt"] = tc.fileTime
+		b, _ = json.Marshal(p)
+		os.WriteFile(file, b, 0o644)
+
+		hA.SaveDay(&history.Day{Date: "2026-12-01", ClockIn: "08:00", Departure: strp("17:00"), Pauses: two[:1], UpdatedAt: 2000})
+		if r := a.Sync(); !r.OK {
+			t.Fatal(r.Error)
+		}
+		days, _ := hA.ListDays("")
+		if len(days) != 1 || len(days[0].Pauses) != tc.want {
+			t.Fatalf("fichier daté %d : %d pause(s) attendue(s) : %s", tc.fileTime, tc.want, mustJSON(days))
+		}
+	}
+}

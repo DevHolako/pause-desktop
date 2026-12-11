@@ -79,7 +79,8 @@ WSLENV=PAUSE_DATA_DIR/p:PAUSE_SMOKE PAUSE_DATA_DIR=/mnt/c/…/copie PAUSE_SMOKE=
 
 Avec `PAUSE_SMOKE=1`, l'application ouvre toutes les pages, appelle chaque API du pont depuis une
 vraie page (lecture, écriture, pause, historique, export), journalise les résultats (`SMOKE …`
-dans `pause.log`) puis se ferme. Avec `PAUSE_SMOKE=fullscreen` et des données en pause, elle
+dans `pause.log`) puis se ferme. Avec `PAUSE_SMOKE=edit`, elle pilote l'éditeur de pauses de l'historique. Avec
+`PAUSE_SMOKE=fullscreen` et des données en pause, elle
 vérifie la position des écrans de pause sur chaque moniteur, termine la pause puis se ferme.
 Ces deux modes ne fonctionnent qu'avec `PAUSE_DATA_DIR`.
 
@@ -115,4 +116,11 @@ PAUSE_SYNC_FIXTURE=/chemin/copie/pause_sync_data.json go test ./internal/syncer/
 - **Mises à jour** : plus d'`electron-updater`. L'application lit la dernière release GitHub,
   télécharge l'asset `.exe`, le lance puis se ferme (`latest.yml` ne sert plus qu'aux postes
   encore en 1.x).
+- **Modifier les pauses passées** : dans Historique, « Modifier les pauses » permet d'ajouter,
+  de changer ou de supprimer les pauses d'une journée (heures valides, sans chevauchement). La
+  sortie est recalculée ; pour la journée en cours, le popup suit.
+- **Synchronisation des modifications** : chaque journée porte sa date de modification
+  (`updatedAt`) et la version la plus récente l'emporte, pour qu'une pause supprimée ne revienne
+  pas depuis l'autre machine. Face à un fichier sans ces dates (Electron, Go ≤ 2.0.1), la date
+  d'écriture du fichier sert de référence.
 - **Logs** : `%APPDATA%\Pause\pause.log` (≈ 2 Mo, puis `pause.log.old`).

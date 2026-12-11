@@ -338,8 +338,16 @@ func (m *Manager) buildLocalPayload() (*Payload, error) {
 
 func dayJSON(d *history.Day) string { b, _ := json.Marshal(d); return string(b) }
 
-// pickBestDay : la version avec heure de sortie, sinon la plus de pauses, sinon le plus long total.
+// pickBestDay : la version modifiée le plus récemment quand les deux portent leur date de
+// modification (une pause supprimée ou raccourcie n'est donc pas annulée) ; sinon, comme la
+// version Electron : celle avec heure de sortie, puis la plus de pauses, puis le plus long total.
 func pickBestDay(a, b *history.Day) *history.Day {
+	if a.UpdatedAt > 0 && b.UpdatedAt > 0 && a.UpdatedAt != b.UpdatedAt {
+		if b.UpdatedAt > a.UpdatedAt {
+			return b
+		}
+		return a
+	}
 	aDep := a.Departure != nil && *a.Departure != ""
 	bDep := b.Departure != nil && *b.Departure != ""
 	if aDep && !bDep {
@@ -372,6 +380,11 @@ func (m *Manager) merge(local, remote *Payload) *mergeOutcome {
 	remoteDays := map[string]*history.Day{}
 	for _, d := range remote.History {
 		if d != nil {
+			// Fichier écrit par une version sans date par journée (Electron, Go ≤ 2.0.1) :
+			// chaque journée date au plus de l'écriture du fichier.
+			if d.UpdatedAt <= 0 && remote.UpdatedAt > 0 {
+				d.UpdatedAt = history.Int(remote.UpdatedAt)
+			}
 			remoteDays[d.Date] = d
 		}
 	}

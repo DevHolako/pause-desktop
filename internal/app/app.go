@@ -137,6 +137,8 @@ func Run(opts Options) error {
 		case !opts.DevMode || smoke == "":
 		case smoke == "fullscreen":
 			a.runFullscreenSmoke()
+		case smoke == "edit":
+			a.runEditSmoke()
 		default:
 			a.runSmoke()
 		}

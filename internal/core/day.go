@@ -2,7 +2,9 @@ package core
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
+	"sort"
 )
 
 const (
@@ -149,4 +151,45 @@ func RecordPause(pauses []json.RawMessage, startMs, endMs int64) []json.RawMessa
 	out := make([]json.RawMessage, 0, len(pauses)+1)
 	out = append(out, pauses...)
 	return append(out, entry)
+}
+
+// CheckPauses valide une liste de pauses saisie à la main (édition de l'historique) :
+// heures HH:MM, fin après le début, pas de chevauchement, au plus MaxPauses. Renvoie les
+// pauses triées par heure de début, ou un message d'erreur pour l'utilisateur.
+func CheckPauses(in []Pause) ([]Pause, string) {
+	if len(in) > MaxPauses {
+		return nil, fmt.Sprintf("%d pauses au maximum par journée", MaxPauses)
+	}
+	out := make([]Pause, 0, len(in))
+	for _, p := range in {
+		if !validHM(p.Start) || !validHM(p.End) {
+			return nil, "Heure de pause invalide"
+		}
+		start, end := TimeToMins(p.Start), TimeToMins(p.End)
+		if end <= start {
+			return nil, fmt.Sprintf("La pause %s → %s doit finir après son début", p.Start, p.End)
+		}
+		out = append(out, p)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return TimeToMins(out[i].Start) < TimeToMins(out[j].Start) })
+	for i := 1; i < len(out); i++ {
+		if TimeToMins(out[i].Start) < TimeToMins(out[i-1].End) {
+			return nil, fmt.Sprintf("Les pauses %s → %s et %s → %s se chevauchent",
+				out[i-1].Start, out[i-1].End, out[i].Start, out[i].End)
+		}
+	}
+	return out, ""
+}
+
+// validHM : heure « HH:MM » entre 00:00 et 23:59.
+func validHM(s string) bool {
+	if len(s) != 5 || s[2] != ':' {
+		return false
+	}
+	for _, i := range []int{0, 1, 3, 4} {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return (s[0]-'0')*10+(s[1]-'0') < 24 && (s[3]-'0')*10+(s[4]-'0') < 60
 }

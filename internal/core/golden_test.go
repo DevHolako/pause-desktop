@@ -179,3 +179,28 @@ func TestRecordPause(t *testing.T) {
 		t.Fatal("limite MaxPauses non respectée")
 	}
 }
+
+func TestCheckPauses(t *testing.T) {
+	got, msg := CheckPauses([]Pause{{"13:00", "13:30"}, {"10:00", "10:15"}})
+	if msg != "" || len(got) != 2 || got[0].Start != "10:00" {
+		t.Fatalf("tri : %v %q", got, msg)
+	}
+	if got, msg := CheckPauses(nil); msg != "" || got == nil || len(got) != 0 {
+		t.Fatalf("liste vide : %v %q", got, msg)
+	}
+	for _, bad := range [][]Pause{
+		{{"10:00", "09:00"}},
+		{{"10:00", "10:00"}},
+		{{"1000", "10:30"}},
+		{{"10:00", ""}},
+		{{"25:00", "25:30"}},
+		{{"10:00", "10:30"}, {"10:20", "10:40"}},
+	} {
+		if _, msg := CheckPauses(bad); msg == "" {
+			t.Errorf("devrait être refusé : %v", bad)
+		}
+	}
+	if _, msg := CheckPauses([]Pause{{"10:00", "10:30"}, {"10:30", "10:40"}}); msg != "" {
+		t.Errorf("pauses consécutives acceptées : %q", msg)
+	}
+}

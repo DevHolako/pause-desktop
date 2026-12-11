@@ -94,6 +94,10 @@ func (b *Bridge) RuntimeMessage(raw json.RawMessage) (any, error) {
 			return history.Result{OK: false, Error: "Date de journée invalide"}, nil
 		}
 		return a.history.SaveDay(day), nil
+	case "history:setPauses":
+		var date string
+		json.Unmarshal(fields["date"], &date)
+		return a.setDayPauses(date, fields["pauses"]), nil
 	case "history:deleteDay":
 		var date string
 		json.Unmarshal(fields["date"], &date)

@@ -39,6 +39,9 @@ type Day struct {
 	TotalPauseMins Int      `json:"totalPauseMins"`
 	Departure      *string  `json:"departure"`
 	Pauses         []*Pause `json:"pauses"`
+	// UpdatedAt : dernière modification (ms). Sert à la synchronisation pour garder la
+	// version la plus récente ; absent des sauvegardes de la version Electron.
+	UpdatedAt Int `json:"updatedAt,omitempty"`
 }
 
 // Result : réponse { ok, error } attendue par les fenêtres.
@@ -167,6 +170,11 @@ func (h *History) saveDayLocked(d *Day) error {
 	if d.Ramadan {
 		ramadan = 1
 	}
+	// Une journée reçue d'une autre machine garde sa date de modification
+	updatedAt := int64(d.UpdatedAt)
+	if updatedAt <= 0 {
+		updatedAt = time.Now().UnixMilli()
+	}
 	tx, err := h.db.Begin()
 	if err != nil {
 		return err
@@ -180,7 +188,7 @@ func (h *History) saveDayLocked(d *Day) error {
 			total_pause_mins = excluded.total_pause_mins,
 			departure = excluded.departure,
 			updated_at = excluded.updated_at;`,
-		d.Date, d.ClockIn, ramadan, total, departure, time.Now().UnixMilli()); err != nil {
+		d.Date, d.ClockIn, ramadan, total, departure, updatedAt); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM pauses WHERE date = ?;`, d.Date); err != nil {
@@ -230,7 +238,7 @@ func (h *History) ListDays(fromDate string) ([]*Day, error) {
 	if fromDate != "" {
 		from = fromDate
 	}
-	rows, err := h.db.Query(`SELECT date, clock_in, ramadan, total_pause_mins, departure
+	rows, err := h.db.Query(`SELECT date, clock_in, ramadan, total_pause_mins, departure, updated_at
 		FROM days WHERE (? IS NULL OR date >= ?) ORDER BY date DESC;`, from, from)
 	if err != nil {
 		return nil, err
@@ -241,7 +249,7 @@ func (h *History) ListDays(fromDate string) ([]*Day, error) {
 		d := &Day{Pauses: []*Pause{}}
 		var ramadan int
 		var departure sql.NullString
-		if err := rows.Scan(&d.Date, &d.ClockIn, &ramadan, &d.TotalPauseMins, &departure); err != nil {
+		if err := rows.Scan(&d.Date, &d.ClockIn, &ramadan, &d.TotalPauseMins, &departure, &d.UpdatedAt); err != nil {
 			rows.Close()
 			return nil, err
 		}
